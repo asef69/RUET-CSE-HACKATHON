@@ -10,7 +10,7 @@ This is the RUET CSE Fest 2K27 AI Hackathon, Mission 01. The service exposes `GE
   - *Ledger*: balances, holds, analyst verdicts, internal credits, confirmed-fraud payees.
 - **app/facts.py** and **app/keywords.py**: the keyword table as data. Features are computed on demand from the append-only history, indexed by account, customer, card, device and payee, so a rule added mid-night sees the whole night.
 - **app/evaluator.py**: strict-typed operators. A missing value makes every operator false except `is_missing`.
-- **app/compiler.py**: turns English rules into ASTs with an LLM (any OpenAI-compatible gateway such as PUKU, or the Anthropic API) using tool output, a deterministic verifier (keywords, operators, every number and quoted string accounted for), retries with feedback, a process-wide cache, and a fallback model. Compilation is limited by the request's own 8 s deadline.
+- **app/compiler.py**: turns English rules into ASTs. LLM providers are tried in order (PUKU, then Google Gemini); one that is unreachable, rejects the key, is rate-limited or errors is skipped for 30 s and the next one answers. Every answer goes through a deterministic verifier (known keywords and operators, every number and quoted string accounted for, outcome words matching the text) and is retried with the errors as feedback. Results are cached per process. Compilation is limited by the request's own 8 s deadline.
 - **app/parser.py**: a deterministic fallback compiler for the Rule Language §1.7 conventions. It is used when the LLM is unreachable, slow, or misconfigured. It returns nothing rather than guess. The service answers 422 only if both the LLM and the parser fail.
 
 The service runs one worker on asyncio, so the code between two `await` points is atomic. Ledger updates never race.
@@ -20,14 +20,16 @@ Copy `.env.example` to `.env` (gitignored) and fill it in, or set the same varia
 
 | Variable | Meaning |
 |---|---|
-| `NW_LLM_PROVIDER` | `openai` for any OpenAI-compatible `/chat/completions` gateway (PUKU), `anthropic` for the Anthropic API |
-| `NW_LLM_API_KEY` | the gateway key (never commit it) |
-| `NW_LLM_BASE_URL` | the gateway base URL, ending in `/v1` |
-| `NW_MODELS` | `primary,fallback` model names exactly as the gateway lists them |
+| `NW_PROVIDERS` | LLM providers in the order they are tried, e.g. `puku,gemini`; the built-in parser is always the last resort |
+| `NW_PUKU_API_KEY` | PUKU agent SDK key (Anthropic Messages format at `https://agent.sdk.puku.sh`) |
+| `NW_GEMINI_API_KEY` | Google AI Studio key (Gemini's OpenAI-compatible endpoint) |
+| `NW_<NAME>_MODELS` | optional `primary,fallback` per provider; otherwise the best two are picked from the provider's model list |
+| `NW_<NAME>_KIND`, `NW_<NAME>_BASE_URL` | optional overrides (`anthropic` or `openai` format, base URL); PUKU and Gemini have built-in defaults |
+| `NW_LLM_DOWN_COOLDOWN_S` | how long a failing provider is skipped (default 30) |
 | `NW_COMPILE_BUDGET_S` | maximum seconds for compiling one ruleset (default 6.5) |
 | `NW_REQUEST_BUDGET_S` | every answer is ready this many seconds after the request arrives (default 7.0) |
 
-The service logs `CONFIG:` warnings at startup if any of these still holds a placeholder.
+Never commit keys: `.env` is gitignored and the Docker image does not copy it. The service logs `CONFIG:` warnings at startup for a missing key or a placeholder value.
 
 ## Run
 ```
@@ -38,13 +40,17 @@ uvicorn app.main:app --port 8000 --workers 1
 ## Test
 ```
 pytest -q tests
-NW_LLM_API_KEY= python scripts/replay_night.py problem_set/Night_Watch_Night_0.json   # parser only, no LLM
+NW_PROVIDERS=none python scripts/replay_night.py problem_set/Night_Watch_Night_0.json   # parser only, no LLM
 NW_RULE_FIXTURES=tests/fixtures/night0_rules.json python scripts/replay_night.py problem_set/Night_Watch_Night_0.json
-python scripts/replay_night.py problem_set/Night_Watch_Night_0.json https://your-service   # live, uses the LLM
+python scripts/replay_night.py problem_set/Night_Watch_Night_0.json https://night-watch-juej.onrender.com   # live service
 ```
 
 ## Deploy
-Use an always-on host (Railway, Fly.io or a VPS) with `--workers 1`. State lives in memory, so a host that sleeps or restarts loses the nights in progress. Set the `NW_*` variables above in the host's environment (the Docker image does not copy `.env`), and keep an uptime monitor on `/health` for the whole 48 h window.
+Live at **https://night-watch-juej.onrender.com** (Render, Docker, one worker, Singapore).
+
+- `render.yaml` is a Render Blueprint: it builds the `Dockerfile`, checks `/health`, and sets the non-secret variables. The two API keys are marked `sync: false`, so Render asks for them in its dashboard and they never enter git.
+- State lives in memory, so the service must not sleep or restart during a night. On Render's free plan, `.github/workflows/keep-awake.yml` pings `/health` every 5 minutes for the 48-hour evaluation window.
+- Pushes to `main` redeploy automatically, and a redeploy restarts the process and loses the nights in progress, so don't push during evaluation.
 
 ## Organizer clarifications
 - **Several matched rules:** the strictest matched decision wins (DECLINE > HOLD > APPROVE). `reason_codes` holds the reasons of only the matched rules whose decision is that winning decision, in evaluation order (a repeated code is listed once). `matched_rules` still lists every matched rule. See `combine()` in `app/session.py`.
