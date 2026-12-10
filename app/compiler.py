@@ -207,6 +207,12 @@ def verify(rule, text):
     for q in quoted:
         if q not in strs and not q.isdigit():
             lit.append(f'quoted string "{q}" is not in the rule exactly')
+    low = bare.lower()
+    if (not re.search(r"\b(approve|hold|decline)\b", low)
+            or not any(p in low for p in REASON_PHRASES.values())):
+        # Rule Language 1.7: every rule says its outcome with fixed words. Without them the
+        # text is not a rule, and a model's "best guess" must never be installed (-> 422).
+        return None, ["the text states no outcome (approve/hold/decline it as <reason>): not a rule"], []
     lit += _outcome_mismatches(norm, bare)
     return norm, [], lit
 

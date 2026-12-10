@@ -93,3 +93,12 @@ def test_env_chain_defaults(monkeypatch):
     assert provs[0].fallback_models == ["puku-ai-2.8"]
     monkeypatch.setenv("NW_GEMINI_API_KEY", "")
     assert [p.name for p in compiler._load_providers()] == ["puku"]  # no key -> skipped
+
+
+def test_text_without_an_outcome_is_never_a_rule():
+    """A model's guess for non-rule text must not be installed (-> 422), however plausible."""
+    text = "Wibble the frobnicator whenever the moon is blorp, then maybe do something."
+    guess = {"when": {"fact": "event.amount", "op": "gt", "value": 0},
+             "then": {"decision": "HOLD", "reason": "NONE", "freeze": False}, "stop": False}
+    norm, errors, _ = compiler.verify(guess, text)
+    assert norm is None and errors
