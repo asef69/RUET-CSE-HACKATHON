@@ -49,6 +49,9 @@ async def decide(request: Request):
                 and ev["counterparty"]["account_id"] not in session.accounts):
             return reply(400, {"error": "UNKNOWN_ACCOUNT"})
 
-    canon = json.dumps(ev, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+    # Duplicate identity: same session_id, seq and payload; received_at may differ
+    # (organizer clarification), so it is left out of the comparison.
+    canon = json.dumps({k: v for k, v in ev.items() if k != "received_at"},
+                       sort_keys=True, separators=(",", ":"), ensure_ascii=False)
     status, body = await session.handle(ev, canon)
     return reply(status, body)

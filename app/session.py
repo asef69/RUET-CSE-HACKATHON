@@ -35,14 +35,10 @@ class HistoryRow:
 def combine(matched, default):
     """Combine matched rules into (decision, reason_codes).
 
-    The organizers leave this to the implementation. Policy:
-    - decision: the most severe matched decision (DECLINE > HOLD > APPROVE). This is
-      consistent with step 6 ("any matched DECLINE rule has freeze") and lets `stop`
-      protect a rule's outcome from later, more severe rules;
-    - reason_codes: every matched rule's reason, in evaluation order (like
-      matched_rules), without duplicates;
-    - NONE ("nothing to report") is dropped when a fraud reason is present, and is
-      kept as ["NONE"] only when every matched reason is NONE.
+    Organizer clarification:
+    - decision: the strictest matched decision (DECLINE > HOLD > APPROVE);
+    - reason_codes: reasons only from the matched rules whose decision is that winning
+      decision, in evaluation order. Repeats of the same code are listed once.
     No match: the ruleset's default.
     """
     if not matched:
@@ -50,10 +46,8 @@ def combine(matched, default):
     decision = max((r["then"]["decision"] for r in matched), key=SEVERITY.__getitem__)
     reasons = []
     for r in matched:
-        if r["then"]["reason"] not in reasons:
+        if r["then"]["decision"] == decision and r["then"]["reason"] not in reasons:
             reasons.append(r["then"]["reason"])
-    if len(reasons) > 1 and "NONE" in reasons:
-        reasons.remove("NONE")
     return decision, reasons
 
 

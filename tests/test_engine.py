@@ -384,17 +384,18 @@ def test_combine_policy():
         return {"id": rid, "then": {"decision": decision, "reason": reason, "freeze": False}}
     default = {"decision": "APPROVE", "reason": "NONE"}
     assert combine([], default) == ("APPROVE", ["NONE"])
-    # most severe wins regardless of position
+    # strictest decision wins regardless of position; only its rules give reasons
     assert combine([m("a", "HOLD", "MULE_ACTIVITY"), m("b", "DECLINE", "CARD_TESTING"),
-                    m("c", "APPROVE", "NONE")], default) == ("DECLINE", ["MULE_ACTIVITY", "CARD_TESTING"])
-    # evaluation order, duplicates removed
+                    m("c", "APPROVE", "NONE")], default) == ("DECLINE", ["CARD_TESTING"])
+    assert combine([m("a", "DECLINE", "CARD_TESTING"), m("b", "HOLD", "MULE_ACTIVITY"),
+                    m("c", "DECLINE", "ACCOUNT_TAKEOVER")], default) == ("DECLINE", ["CARD_TESTING", "ACCOUNT_TAKEOVER"])
+    # evaluation order, a repeated code listed once
     assert combine([m("a", "HOLD", "ACCOUNT_TAKEOVER"), m("b", "HOLD", "MULE_ACTIVITY"),
                     m("c", "HOLD", "ACCOUNT_TAKEOVER")], default) == ("HOLD", ["ACCOUNT_TAKEOVER", "MULE_ACTIVITY"])
-    # NONE dropped next to a fraud reason, even when the NONE rule is the most severe
+    # a winning rule's NONE is a reason like any other; a losing rule's fraud reason is not reported
     assert combine([m("a", "DECLINE", "NONE"), m("b", "HOLD", "SOCIAL_ENGINEERING_SCAM")],
-                   default) == ("DECLINE", ["SOCIAL_ENGINEERING_SCAM"])
-    # NONE kept when it is the only reason
-    assert combine([m("a", "HOLD", "NONE"), m("b", "APPROVE", "NONE")], default) == ("HOLD", ["NONE"])
+                   default) == ("DECLINE", ["NONE"])
+    assert combine([m("a", "HOLD", "NONE"), m("b", "HOLD", "MULE_ACTIVITY")], default) == ("HOLD", ["NONE", "MULE_ACTIVITY"])
 
 
 def test_combine_end_to_end_with_freeze_from_a_later_rule():
@@ -410,4 +411,25 @@ def test_combine_end_to_end_with_freeze_from_a_later_rule():
         assert b["actions"] == [{"type": "FREEZE", "account_id": "A-1"}] and b["balance_after"] == 100000
         _, b = await n.send(n.transfer(3, 2, 50))       # frozen now
         assert b["reason_codes"] == ["ACCOUNT_FROZEN"]
+    run(body)
+
+
+def test_duplicate_with_different_received_at_replays_first_answer():
+    async def body(c):
+        n = Night(c, ruleset(), gap_ms=2000)
+        start = n.start()
+        first = await n.send(start)
+        assert await n.send(dict(start, received_at=ts(9))) == first     # SESSION_START duplicate
+        e2 = n.transfer(2, 1, 700)
+        r2 = await n.send(e2)
+        assert r2[1]["balance_after"] == 99300
+        assert await n.send(dict(e2, received_at=ts(30))) == r2          # processed duplicate
+        assert await n.send(dict(e2, amount=701)) == (409, {"error": "PAYLOAD_MISMATCH"})
+        e4 = n.transfer(4, 3, 10)                                         # pending duplicate
+        t1 = asyncio.create_task(n.send(e4))
+        await asyncio.sleep(0.05)
+        t2 = asyncio.create_task(n.send(dict(e4, received_at=ts(40))))
+        await asyncio.sleep(0.05)
+        await n.send(n.login(3, 2))
+        assert (await t1) == (await t2) and (await t1)[1]["balance_after"] == 99290
     run(body)

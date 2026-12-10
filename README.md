@@ -46,9 +46,6 @@ python scripts/replay_night.py problem_set/Night_Watch_Night_0.json https://your
 ## Deploy
 Use an always-on host (Railway, Fly.io or a VPS) with `--workers 1`. State lives in memory, so a host that sleeps or restarts loses the nights in progress. Set the `NW_*` variables above in the host's environment (the Docker image does not copy `.env`), and keep an uptime monitor on `/health` for the whole 48 h window.
 
-## Combining several matched rules (design choice)
-The organizers leave this to each implementation. Night Watch uses the following, all in `combine()` in `app/session.py`:
-- **Decision:** the most severe matched decision wins (DECLINE > HOLD > APPROVE). Step 6 of §10.2 ("any matched DECLINE rule has freeze") assumes the decision comes from the whole set of matched rules, and this way `stop` protects a rule's outcome from later, more severe rules.
-- **reason_codes:** every matched rule's reason, in evaluation order (the same order as `matched_rules`), without duplicates.
-- **NONE** means "nothing to report", so it is dropped when a fraud reason is present. It stays as `["NONE"]` only when every matched reason is NONE.
-- **No match:** the ruleset's default decision and reason.
+## Organizer clarifications
+- **Several matched rules:** the strictest matched decision wins (DECLINE > HOLD > APPROVE). `reason_codes` holds the reasons of only the matched rules whose decision is that winning decision, in evaluation order (a repeated code is listed once). `matched_rules` still lists every matched rule. See `combine()` in `app/session.py`.
+- **Duplicates:** a duplicate has the same session_id, seq and payload, but `received_at` may differ. It is left out of the payload comparison (`app/main.py`), so the duplicate gets the first answer and not `PAYLOAD_MISMATCH`.
