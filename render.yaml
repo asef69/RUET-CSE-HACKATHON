@@ -1,0 +1,19 @@
+services:
+  - type: web
+    name: night-watch
+    runtime: docker
+    plan: free            # upgrade to "starter" in the dashboard to stay awake
+    region: singapore
+    healthCheckPath: /health
+    autoDeploy: true
+    envVars:
+      - key: NW_PROVIDERS
+        value: puku,gemini
+      - key: NW_GEMINI_MODELS
+        value: gemini-2.5-flash
+      - key: NW_COMPILE_BUDGET_S
+        value: "6.5"
+      - key: NW_PUKU_API_KEY      # entered in Render's form, never in git
+        sync: false
+      - key: NW_GEMINI_API_KEY    # entered in Render's form, never in git
+        sync: false
